@@ -1,0 +1,50 @@
+name: 'get-and-show-latest-tag'
+description: 'Get latest Docker tag and display formatted results'
+inputs:
+  repo:
+    description: 'Docker repository in namespace/name format'
+    required: true
+  docker_username:
+    description: 'Docker Hub username'
+    required: false
+  dockerhub_token:
+    description: 'Docker Hub token'
+    required: false
+  label:
+    description: 'Label for the output (e.g., "Client Tags", "API Tags")'
+    required: true
+outputs:
+  result:
+    description: 'JSON result from tag resolution'
+    value: ${{ steps.get_tag.outputs.result }}
+  ref:
+    description: 'Full image reference (repo:tag or repo@digest)'
+    value: ${{ fromJSON(steps.get_tag.outputs.result).ref }}
+  repository:
+    description: 'Repository name'
+    value: ${{ fromJSON(steps.get_tag.outputs.result).repository }}
+  tag:
+    description: 'Resolved tag'
+    value: ${{ fromJSON(steps.get_tag.outputs.result).tag }}
+  digest:
+    description: 'Resolved digest (if available)'
+    value: ${{ fromJSON(steps.get_tag.outputs.result).digest }}
+runs:
+  using: "composite"
+  steps:
+    - name: Get latest tag for ${{ inputs.label }}
+      id: get_tag
+      uses: shanieMoonlight/git-actions/actions/get-latest-docker-image-tag@master
+      with:
+        repo: ${{ inputs.repo }}
+        docker_username: ${{ inputs.docker_username }}
+        dockerhub_token: ${{ inputs.dockerhub_token }}
+
+    - name: Show result (${{ inputs.label }})
+      shell: bash
+      run: |
+        echo "result: ${{ steps.get_tag.outputs.result }}"
+        echo "ref: ${{ fromJSON(steps.get_tag.outputs.result).ref }}"
+        echo "repository: ${{ fromJSON(steps.get_tag.outputs.result).repository }}"
+        echo "tag: ${{ fromJSON(steps.get_tag.outputs.result).tag }}"
+        echo "digest: ${{ fromJSON(steps.get_tag.outputs.result).digest }}"

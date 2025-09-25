@@ -1,0 +1,112 @@
+name: Movies - Deploy on new image
+
+on:
+  repository_dispatch:
+    types: [new-image-movies]
+  workflow_dispatch:
+
+jobs:
+  parse:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect event
+        run: |
+          echo "Full event payload:"
+          jq . "$GITHUB_EVENT_PATH"
+          echo "Repository dispatch details:"
+          jq '.action, .client_payload' "$GITHUB_EVENT_PATH"
+          
+
+      - name: Build & Push NGINX image to Docker Hub
+        id: nginx_docker_build
+        uses: shanieMoonlight/git-actions/actions/docker-build-push-multiple-tags@master
+        with:
+          docker_username: ${{ secrets.DOCKERHUB_USERNAME }}
+          docker_password: ${{ secrets.DOCKERHUB_TOKEN }}
+          image_name: shaneyboy/movies-nginx
+          dockerfile: ./projects/movies/nginx/Dockerfile
+          context: ./projects/movies/nginx
+          push: 'true'          
+
+
+      - name: Show NGINX Image Tags (debug)
+        run: |
+          echo "===== TAGS OUTPUT (from composite action) ====="
+          echo "Tags: ${{ steps.nginx_docker_build.outputs.tags }}"
+          echo "=============================================="
+
+
+      - name: Get and show latest tag (Client)
+        id: get_latest_tag_movies_client
+        uses: ./.github/actions/get-and-show-latest-tag
+        with:
+          repo: shaneyboy/movies-client-static
+          docker_username: ${{ secrets.DOCKERHUB_USERNAME }}
+          dockerhub_token: ${{ secrets.DOCKERHUB_TOKEN }}
+          label: Client Tags
+
+
+
+      - name: Get and show latest tag (API)
+        id: get_latest_tag_movies_api
+        uses: ./.github/actions/get-and-show-latest-tag
+        with:
+          repo: shaneyboy/movies-api
+          docker_username: ${{ secrets.DOCKERHUB_USERNAME }}
+          dockerhub_token: ${{ secrets.DOCKERHUB_TOKEN }}
+          label: API Tags
+
+
+
+      - name: Render docker-compose (via action)
+        uses: shanieMoonlight/git-actions/actions/render-compose@master
+        with:
+          template: .github/templates/movies/docker-compose.template.yml
+          services: .github/templates/movies/services.json
+          docker_username: ${{ secrets.DOCKERHUB_USERNAME }}
+          dockerhub_token: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Show rendered docker-compose
+        run: |
+          echo "Rendered docker-compose (preview):"
+          sed -n '1,200p' docker-compose.yml
+
+
+
+      - name: Package and upload docker-compose as artifact
+        id: package_zip  # Required to access outputs like zip_name
+        uses: shanieMoonlight/git-actions/actions/package-compose-and-upload-zip@master
+        with:
+          file_to_zip: docker-compose.yml
+          zip_prefix: deploy
+          artifact_name: deploy-package
+          retention_days: 7
+
+
+      - name: Generate timestamp
+        id: timestamp
+        run: echo "timestamp=$(date +'%Y-%m-%d_%H-%M-%S')" >> $GITHUB_OUTPUT
+
+
+
+      - name: Deploy to Elastic Beanstalk
+        uses: einaregilsson/beanstalk-deploy@v22
+        with:
+          aws_access_key: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws_secret_key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          application_name: Movies-api-docker-env
+          environment_name: Movies-api-docker-env-env
+          region: eu-west-1
+          version_label: movies-${{ steps.timestamp.outputs.timestamp }}
+          deployment_package: ${{ steps.package_zip.outputs.zip_name }}
+
+
+      # Optional: List files to confirm the zip is present
+      - name: List workspace files (debug)
+        run: |
+          echo "Files in workspace:"
+          ls -la
+

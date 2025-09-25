@@ -1,0 +1,19 @@
+{
+  "services": [
+    {
+      "name": "movies-api",
+      "repo": "shaneyboy/movies-api",
+      "placeholder": "IMAGE_PLACEHOLDER_movies-api"
+    },
+    {
+      "name": "movies-client",
+      "repo": "shaneyboy/movies-client-static",
+      "placeholder": "IMAGE_PLACEHOLDER_movies-client"
+    },
+    {
+      "name": "movies-nginx",
+      "repo": "shaneyboy/movies-nginx",
+      "placeholder": "IMAGE_PLACEHOLDER_movies-nginx"
+    }
+  ]
+}

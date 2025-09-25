@@ -1,0 +1,82 @@
+name: Deploy - reusable
+
+on:
+  workflow_call:
+    inputs:
+      api_tag:
+        required: false
+        type: string
+      client_tag:
+        required: false
+        type: string
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: false
+      DOCKERHUB_TOKEN:
+        required: false
+      DEPLOY_HOST:
+        required: false
+      DEPLOY_USER:
+        required: false
+      DEPLOY_SSH_KEY:
+        required: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y jq
+
+      - name: Make helper executable
+        run: chmod +x .github/scripts/get-latest-tag.sh
+
+      - name: Determine images (digest preferred, fallback to tag)
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          API_TAG_INPUT: ${{ inputs.api_tag }}
+          CLIENT_TAG_INPUT: ${{ inputs.client_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p state
+
+          # movies-api
+          if [ -n "$API_TAG_INPUT" ]; then
+            echo "{\"repository\":\"shaneyboy/movies-api\",\"tag\":\"$API_TAG_INPUT\",\"digest\":\"\"}" > state/movies-api.json
+          else
+            ./.github/scripts/get-latest-tag.sh shaneyboy/movies-api > state/movies-api.json
+          fi
+
+          # movies-client
+          if [ -n "$CLIENT_TAG_INPUT" ]; then
+            echo "{\"repository\":\"shaneyboy/movies-client-static\",\"tag\":\"$CLIENT_TAG_INPUT\",\"digest\":\"\"}" > state/movies-client.json
+          else
+            ./.github/scripts/get-latest-tag.sh shaneyboy/movies-client-static > state/movies-client.json
+          fi
+
+          jq . state/*.json
+
+      - name: Render docker-compose and deploy
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          API_REF=$(jq -r 'if (.digest // "") != "" then .repository + "@" + .digest else .repository + ":" + .tag end' state/movies-api.json)
+          CLIENT_REF=$(jq -r 'if (.digest // "") != "" then .repository + "@" + .digest else .repository + ":" + .tag end' state/movies-client.json)
+          sed "s|IMAGE_PLACEHOLDER_movies-api|${API_REF}|g; s|IMAGE_PLACEHOLDER_movies-client|${CLIENT_REF}|g" .github/templates/movies/docker-compose.template.yml > docker-compose.yml
+          # Optional: deploy via SSH if secrets are provided
+          if [ -n "${DEPLOY_HOST:-}" ] && [ -n "${DEPLOY_SSH_KEY:-}" ]; then
+            mkdir -p /tmp/deploy
+            cat > /tmp/deploy/docker-compose.yml <<'EOF'
+            $(sed 's/$/\\n/' docker-compose.yml)
+            EOF
+            # Use ssh with the private key
+            chmod 600 <<< "${DEPLOY_SSH_KEY}" > /dev/null 2>&1 || true
+            ssh -o StrictHostKeyChecking=no -i <(echo "${DEPLOY_SSH_KEY}") ${DEPLOY_USER}@${DEPLOY_HOST} "mkdir -p /opt/movies-deploy && cat > /opt/movies-deploy/docker-compose.yml <<'EOF' && docker compose -f /opt/movies-deploy/docker-compose.yml pull && docker compose -f /opt/movies-deploy/docker-compose.yml up -d --remove-orphans
+            $(sed 's/$/\\n/' docker-compose.yml)
+            EOF
+          fi
